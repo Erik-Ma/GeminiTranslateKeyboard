@@ -24,8 +24,6 @@ targets:
         excludes:
           - Info.plist
       - path: Shared
-    info:
-      path: App/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.geminitranslatekeyboard
@@ -48,8 +46,6 @@ targets:
         excludes:
           - Info.plist
       - path: Shared
-    info:
-      path: KeyboardExtension/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.geminitranslatekeyboard.keyboard
