@@ -234,6 +234,95 @@ public final class GeminiService {
         execute(prompt: prompt, apiKey: apiKey, model: model, completion: completion)
     }
 
+    public static func buildListModelsRequest(apiKey: String) throws -> URLRequest {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw GeminiError.missingAPIKey
+        }
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100") else {
+            throw GeminiError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
+        return request
+    }
+
+    public static func parseAvailableModelsResponse(_ data: Data) throws -> [String] {
+        guard let root = try JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+              let models = root["models"] as? [[String: Any]] else {
+            throw GeminiError.emptyResponse
+        }
+
+        var result: [String] = []
+        for item in models {
+            guard let fullName = item["name"] as? String else { continue }
+            let methods = item["supportedGenerationMethods"] as? [String] ?? []
+            guard methods.contains("generateContent") else { continue }
+            let shortName = fullName.hasPrefix("models/")
+                ? String(fullName.dropFirst("models/".count))
+                : fullName
+            let lower = shortName.lowercased()
+            guard lower.contains("gemini") else { continue }
+            if !result.contains(shortName) {
+                result.append(shortName)
+            }
+        }
+
+        // Prioritize flash models at the front, newest version numbers first
+        return result.sorted { lhs, rhs in
+            let lFlash = lhs.lowercased().contains("flash")
+            let rFlash = rhs.lowercased().contains("flash")
+            if lFlash != rFlash { return lFlash }
+            return lhs.localizedStandardCompare(rhs) == .orderedDescending
+        }
+    }
+
+    public func fetchAvailableModels(
+        apiKey: String,
+        completion: @escaping (Result<[String], GeminiError>) -> Void
+    ) {
+        let request: URLRequest
+        do {
+            request = try Self.buildListModelsRequest(apiKey: apiKey)
+        } catch let err as GeminiError {
+            completion(.failure(err))
+            return
+        } catch {
+            completion(.failure(.networkFailure(error.localizedDescription)))
+            return
+        }
+
+        let task = session.dataTask(with: request) { data, response, error in
+            if let error = error {
+                completion(.failure(.networkFailure(error.localizedDescription)))
+                return
+            }
+            guard let http = response as? HTTPURLResponse, let data = data else {
+                completion(.failure(.emptyResponse))
+                return
+            }
+            guard (200...299).contains(http.statusCode) else {
+                let message = Self.extractAPIErrorMessage(from: data)
+                completion(.failure(.httpError(http.statusCode, message)))
+                return
+            }
+            do {
+                let list = try Self.parseAvailableModelsResponse(data)
+                if list.isEmpty {
+                    completion(.failure(.emptyResponse))
+                } else {
+                    completion(.success(list))
+                }
+            } catch let err as GeminiError {
+                completion(.failure(err))
+            } catch {
+                completion(.failure(.invalidResponseFormat(error.localizedDescription)))
+            }
+        }
+        task.resume()
+    }
+
     public func testConnection(
         apiKey: String,
         model: String,

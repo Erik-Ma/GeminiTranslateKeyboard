@@ -11,16 +11,24 @@ final class SettingsOverlayView: UIView {
     private let stack = UIStackView()
 
     private let keyStatusLabel = UILabel()
+    private let currentModelLabel = UILabel()
     private let feedbackLabel = UILabel()
-    private let modelControl = UISegmentedControl(items: ["2.5 Flash", "2.5 Lite", "2.0 Flash"])
+    private let modelScrollView = UIScrollView()
+    private let modelPillStack = UIStackView()
+    private var displayedModels: [String] = KeyboardConfigStore.availableModels
+
     private let toneControl = UISegmentedControl(items: TranslationTone.allCases.map { $0.displayName })
     private let autoSwitchControl = UISwitch()
     private let testButton = UIButton(type: .system)
+    private let fetchModelsButton = UIButton(type: .system)
 
     init(config: KeyboardConfigStore, gemini: GeminiService) {
         self.config = config
         self.gemini = gemini
         super.init(frame: .zero)
+        if !displayedModels.contains(config.modelName) {
+            displayedModels.insert(config.modelName, at: 0)
+        }
         setupUI()
         refreshState()
     }
@@ -36,11 +44,11 @@ final class SettingsOverlayView: UIView {
             : "Gemini API Key：未配置（先复制 Key 再点下方导入）"
         keyStatusLabel.textColor = hasKey ? .systemGreen : .systemOrange
 
-        if let modelIndex = KeyboardConfigStore.availableModels.firstIndex(of: config.modelName) {
-            modelControl.selectedSegmentIndex = modelIndex
-        } else {
-            modelControl.selectedSegmentIndex = 0
+        currentModelLabel.text = "当前模型：\(config.modelName)"
+        if !displayedModels.contains(config.modelName) {
+            displayedModels.insert(config.modelName, at: 0)
         }
+        rebuildModelPills()
 
         if let toneIndex = TranslationTone.allCases.firstIndex(of: config.tone) {
             toneControl.selectedSegmentIndex = toneIndex
@@ -110,7 +118,7 @@ final class SettingsOverlayView: UIView {
         keyButtonRow.spacing = 8
         keyButtonRow.distribution = .fillProportionally
 
-        let importButton = makeActionButton(title: "📋 从剪贴板导入 Key", bg: .systemBlue, fg: .white)
+        let importButton = makeActionButton(title: "📋 导入 Key", bg: .systemBlue, fg: .white)
         importButton.addTarget(self, action: #selector(handleImportKey), for: .touchUpInside)
 
         testButton.setTitle("🧪 测试连接", for: .normal)
@@ -135,9 +143,48 @@ final class SettingsOverlayView: UIView {
         feedbackLabel.isHidden = true
         stack.addArrangedSubview(feedbackLabel)
 
-        stack.addArrangedSubview(makeSectionLabel("Gemini 模型（默认推荐 2.5 Flash）"))
-        modelControl.addTarget(self, action: #selector(handleModelChanged), for: .valueChanged)
-        stack.addArrangedSubview(modelControl)
+        currentModelLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        currentModelLabel.textColor = .secondaryLabel
+        stack.addArrangedSubview(currentModelLabel)
+
+        modelScrollView.showsHorizontalScrollIndicator = false
+        modelScrollView.alwaysBounceHorizontal = true
+        modelScrollView.heightAnchor.constraint(equalToConstant: 32).isActive = true
+
+        modelPillStack.axis = .horizontal
+        modelPillStack.spacing = 6
+        modelPillStack.translatesAutoresizingMaskIntoConstraints = false
+        modelScrollView.addSubview(modelPillStack)
+
+        NSLayoutConstraint.activate([
+            modelPillStack.topAnchor.constraint(equalTo: modelScrollView.contentLayoutGuide.topAnchor),
+            modelPillStack.bottomAnchor.constraint(equalTo: modelScrollView.contentLayoutGuide.bottomAnchor),
+            modelPillStack.leadingAnchor.constraint(equalTo: modelScrollView.contentLayoutGuide.leadingAnchor),
+            modelPillStack.trailingAnchor.constraint(equalTo: modelScrollView.contentLayoutGuide.trailingAnchor),
+            modelPillStack.heightAnchor.constraint(equalTo: modelScrollView.frameLayoutGuide.heightAnchor)
+        ])
+        stack.addArrangedSubview(modelScrollView)
+
+        let modelToolsRow = UIStackView()
+        modelToolsRow.axis = .horizontal
+        modelToolsRow.spacing = 8
+        modelToolsRow.distribution = .fillEqually
+
+        fetchModelsButton.setTitle("🔍 拉取可用模型", for: .normal)
+        fetchModelsButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        fetchModelsButton.backgroundColor = .systemBlue.withAlphaComponent(0.14)
+        fetchModelsButton.setTitleColor(.systemBlue, for: .normal)
+        fetchModelsButton.layer.cornerRadius = 8
+        fetchModelsButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        fetchModelsButton.addTarget(self, action: #selector(handleFetchModels), for: .touchUpInside)
+
+        let pasteModelButton = makeActionButton(title: "📋 粘贴自定义模型名", bg: .secondarySystemBackground, fg: .label)
+        pasteModelButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        pasteModelButton.addTarget(self, action: #selector(handlePasteCustomModel), for: .touchUpInside)
+
+        modelToolsRow.addArrangedSubview(fetchModelsButton)
+        modelToolsRow.addArrangedSubview(pasteModelButton)
+        stack.addArrangedSubview(modelToolsRow)
 
         stack.addArrangedSubview(makeSectionLabel("翻译语气风格"))
         toneControl.addTarget(self, action: #selector(handleToneChanged), for: .valueChanged)
@@ -157,6 +204,27 @@ final class SettingsOverlayView: UIView {
         switchRow.addArrangedSubview(switchLabel)
         switchRow.addArrangedSubview(autoSwitchControl)
         stack.addArrangedSubview(switchRow)
+    }
+
+    private func rebuildModelPills() {
+        for view in modelPillStack.arrangedSubviews {
+            modelPillStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        let current = config.modelName
+        for model in displayedModels {
+            let btn = UIButton(type: .system)
+            btn.setTitle(model, for: .normal)
+            btn.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
+            btn.layer.cornerRadius = 8
+            btn.contentEdgeInsets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+            let isSelected = (model == current)
+            btn.backgroundColor = isSelected ? .systemBlue : .secondarySystemBackground
+            btn.setTitleColor(isSelected ? .white : .label, for: .normal)
+            btn.accessibilityIdentifier = model
+            btn.addTarget(self, action: #selector(handleSelectModelPill(_:)), for: .touchUpInside)
+            modelPillStack.addArrangedSubview(btn)
+        }
     }
 
     private func makeSectionLabel(_ text: String) -> UILabel {
@@ -190,7 +258,7 @@ final class SettingsOverlayView: UIView {
 
     @objc private func handleImportKey() {
         guard let raw = UIPasteboard.general.string else {
-            showFeedback("剪贴板为空，请先去 Google AI Studio 复制你的 API Key（确保已开启键盘「允许完全访问」）。", isError: true)
+            showFeedback("剪贴板为空，请先复制你的 Gemini API Key（确保已开启键盘「允许完全访问」）。", isError: true)
             return
         }
         guard let cleaned = KeyboardConfigStore.sanitizeImportedAPIKey(raw) else {
@@ -200,7 +268,7 @@ final class SettingsOverlayView: UIView {
         config.apiKey = cleaned
         refreshState()
         onConfigChanged?()
-        showFeedback("✅ 已安全保存至本机 Keychain（\(config.maskedAPIKey)），可点「测试连接」验证。")
+        showFeedback("✅ 已保存至本机 Keychain（\(config.maskedAPIKey)）。建议先点「拉取可用模型」或「测试连接」。")
     }
 
     @objc private func handleClearKey() {
@@ -208,6 +276,57 @@ final class SettingsOverlayView: UIView {
         refreshState()
         onConfigChanged?()
         showFeedback("已清除本地保存的 API Key。", isError: false)
+    }
+
+    @objc private func handleSelectModelPill(_ sender: UIButton) {
+        guard let model = sender.accessibilityIdentifier else { return }
+        config.modelName = model
+        refreshState()
+        onConfigChanged?()
+        showFeedback("已切换模型为：\(model)，可点「测试连接」验证。", isError: false)
+    }
+
+    @objc private func handleFetchModels() {
+        guard !config.apiKey.isEmpty else {
+            showFeedback("请先点「导入 Key」填入你的 Gemini API Key。", isError: true)
+            return
+        }
+        fetchModelsButton.isEnabled = false
+        showFeedback("正在向 Google 查询你当前 Key 可用的模型列表...", isError: false)
+
+        gemini.fetchAvailableModels(apiKey: config.apiKey) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.fetchModelsButton.isEnabled = true
+                switch result {
+                case .success(let models):
+                    self.displayedModels = models
+                    if let first = models.first, !models.contains(self.config.modelName) {
+                        self.config.modelName = first
+                    }
+                    self.refreshState()
+                    self.onConfigChanged?()
+                    self.showFeedback("✅ 拉取到 \(models.count) 个可用模型（已自动选：\(self.config.modelName)），左右滑动上方标签可切换！", isError: false)
+                case .failure(let err):
+                    self.showFeedback("❌ 拉取失败：\(err.userMessage)", isError: true)
+                }
+            }
+        }
+    }
+
+    @objc private func handlePasteCustomModel() {
+        guard let raw = UIPasteboard.general.string,
+              let cleaned = KeyboardConfigStore.sanitizeModelName(raw) else {
+            showFeedback("请先复制模型名（例如 gemini-3.8-flash），再点此按钮粘贴设置。", isError: true)
+            return
+        }
+        config.modelName = cleaned
+        if !displayedModels.contains(cleaned) {
+            displayedModels.insert(cleaned, at: 0)
+        }
+        refreshState()
+        onConfigChanged?()
+        showFeedback("✅ 已设置为自定义模型：\(cleaned)，可点「测试连接」验证。", isError: false)
     }
 
     @objc private func handleTestConnection() {
@@ -229,15 +348,6 @@ final class SettingsOverlayView: UIView {
                     self.showFeedback("❌ \(err.userMessage)", isError: true)
                 }
             }
-        }
-    }
-
-    @objc private func handleModelChanged() {
-        let idx = modelControl.selectedSegmentIndex
-        if idx >= 0 && idx < KeyboardConfigStore.availableModels.count {
-            config.modelName = KeyboardConfigStore.availableModels[idx]
-            onConfigChanged?()
-            showFeedback("已切换模型为：\(config.modelName)", isError: false)
         }
     }
 

@@ -56,7 +56,14 @@ do {
     let store = KeyboardConfigStore(defaults: InMemoryDefaults(), secrets: InMemorySecrets())
     expect(store.apiKey.isEmpty, "Initial API key should be empty")
     expect(store.maskedAPIKey == "未配置", "Unconfigured key label")
-    expect(store.modelName == "gemini-2.5-flash", "Default model should be gemini-2.5-flash")
+    expect(store.modelName == "gemini-3.8-flash", "Default model should be gemini-3.8-flash")
+    // Verify retired model auto-migration
+    let legacyDefaults = InMemoryDefaults()
+    legacyDefaults.set("gemini-2.5-flash", forKey: "gtk_model_name")
+    let migratedStore = KeyboardConfigStore(defaults: legacyDefaults, secrets: InMemorySecrets())
+    expect(migratedStore.modelName == "gemini-3.8-flash", "Retired 2.5 flash should auto-migrate to 3.8 flash")
+    expect(KeyboardConfigStore.sanitizeModelName("  models/gemini-3.8-flash \n") == "gemini-3.8-flash", "Model sanitizer should strip models/ prefix")
+    expect(KeyboardConfigStore.sanitizeModelName("bad model name") == nil, "Model sanitizer should reject spaces")
     expect(store.tone == .tradePolite, "Default tone should be tradePolite")
     expect(store.autoSwitchBackAfterReplace == true, "Auto switch back should default to true")
 
@@ -98,7 +105,7 @@ do {
     let req = try GeminiService.buildRequest(
         prompt: prompt,
         apiKey: "AIzaSySecretTestKey12345",
-        model: "gemini-2.5-flash"
+        model: "gemini-3.8-flash"
     )
     expect(req.httpMethod == "POST", "HTTP method must be POST")
     expect(req.value(forHTTPHeaderField: "x-goog-api-key") == "AIzaSySecretTestKey12345", "API key must be in x-goog-api-key header")
@@ -149,6 +156,19 @@ do {
     let errPayload = #"{"error":{"code":429,"message":"Resource exhausted"}}"#.data(using: .utf8)!
     expect(GeminiService.extractAPIErrorMessage(from: errPayload) == "Resource exhausted", "Error message extraction")
     expect(GeminiError.httpError(429, "x").userMessage.contains("429"), "429 message should explain rate limit")
+
+    let modelsPayload = #"""
+    {
+      "models": [
+        {"name": "models/embedding-001", "supportedGenerationMethods": ["embedContent"]},
+        {"name": "models/gemini-3.5-pro", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/gemini-3.5-flash", "supportedGenerationMethods": ["generateContent"]}
+      ]
+    }
+    """#.data(using: .utf8)!
+    let parsedModels = try GeminiService.parseAvailableModelsResponse(modelsPayload)
+    expect(parsedModels == ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-pro"], "Available models should filter generateContent and prioritize newest flash first")
 } catch {
     expect(false, "Test 4 threw unexpectedly: \(error)")
 }

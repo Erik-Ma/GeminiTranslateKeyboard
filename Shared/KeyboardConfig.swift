@@ -90,6 +90,13 @@ public final class KeychainSecretStore: SecretStoring {
 /// Stores keyboard settings locally inside the extension sandbox (zero App Groups required for Free Apple ID).
 public final class KeyboardConfigStore {
     public static let availableModels: [String] = [
+        "gemini-3.8-flash",
+        "gemini-3.8-flash-lite",
+        "gemini-flash-latest",
+        "gemini-3.5-flash"
+    ]
+
+    private static let retiredModels: Set<String> = [
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash"
@@ -162,12 +169,30 @@ public final class KeyboardConfigStore {
     public var modelName: String {
         get {
             let stored = defaults.string(forKey: Keys.modelName) ?? Self.availableModels[0]
-            return stored.isEmpty ? Self.availableModels[0] : stored
+            if stored.isEmpty || Self.retiredModels.contains(stored) {
+                return Self.availableModels[0]
+            }
+            return stored
         }
         set {
-            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            defaults.set(trimmed.isEmpty ? Self.availableModels[0] : trimmed, forKey: Keys.modelName)
+            let trimmed = Self.sanitizeModelName(newValue) ?? Self.availableModels[0]
+            defaults.set(trimmed, forKey: Keys.modelName)
         }
+    }
+
+    public static func sanitizeModelName(_ raw: String?) -> String? {
+        guard let raw = raw else { return nil }
+        var cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\"", with: "")
+            .replacingOccurrences(of: "'", with: "")
+        if cleaned.hasPrefix("models/") {
+            cleaned = String(cleaned.dropFirst("models/".count))
+        }
+        guard !cleaned.isEmpty, cleaned.count <= 80, !cleaned.contains(" "), !cleaned.contains("\n") else {
+            return nil
+        }
+        return cleaned
     }
 
     public var tone: TranslationTone {
