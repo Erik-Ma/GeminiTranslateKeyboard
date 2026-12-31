@@ -1,0 +1,85 @@
+name: Build Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned IPA (Free SideStore / AltStore Ready)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Swift core unit tests
+        run: |
+          swiftc -o /tmp/core_tests \
+            Shared/LanguageOption.swift \
+            Shared/KeyboardConfig.swift \
+            Shared/GeminiService.swift \
+            Shared/TextReplacementHelper.swift \
+            Tests/CoreTests.swift
+          /tmp/core_tests
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned iOS Release app + keyboard extension
+        run: |
+          xcodebuild \
+            -project GeminiTranslateKeyboard.xcodeproj \
+            -scheme GeminiTranslateKeyboard \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Verify embedded keyboard extension and package IPA
+        run: |
+          APP_PATH="build/Release-iphoneos/GeminiTranslateKeyboard.app"
+          EXT_PATH="$APP_PATH/PlugIns/GeminiKeyboardExtension.appex"
+
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built .app not found at $APP_PATH"
+            exit 1
+          fi
+          if [ ! -d "$EXT_PATH" ]; then
+            echo "ERROR: Embedded keyboard extension not found at $EXT_PATH"
+            exit 1
+          fi
+
+          rm -rf build/Payload build/GeminiTranslateKeyboard-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -r -y GeminiTranslateKeyboard-unsigned.ipa Payload)
+          ls -lh build/GeminiTranslateKeyboard-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeminiTranslateKeyboard-unsigned-ipa
+          path: build/GeminiTranslateKeyboard-unsigned.ipa
+          retention-days: 30
+
+      - name: Create GitHub Release (when pushed with tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/GeminiTranslateKeyboard-unsigned.ipa
