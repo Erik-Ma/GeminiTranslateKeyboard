@@ -63,6 +63,13 @@ jobs:
             echo "ERROR: Embedded keyboard extension not found at $EXT_PATH"
             exit 1
           fi
+          if ! plutil -extract NSExtension.NSExtensionPointIdentifier raw "$EXT_PATH/Info.plist" | grep -q "com.apple.keyboard-service"; then
+            echo "ERROR: NSExtension metadata missing in built keyboard extension Info.plist!"
+            plutil -p "$EXT_PATH/Info.plist"
+            exit 1
+          fi
+          echo "Verified NSExtension in built extension Info.plist:"
+          plutil -p "$EXT_PATH/Info.plist"
 
           rm -rf build/Payload build/GeminiTranslateKeyboard-unsigned.ipa
           mkdir -p build/Payload
