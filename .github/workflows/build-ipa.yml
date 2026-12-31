@@ -45,15 +45,14 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build/DerivedData \
-            SYMROOT="$PWD/build" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            clean build
+            build
 
       - name: Verify embedded keyboard extension and package IPA
         run: |
-          APP_PATH="build/Release-iphoneos/GeminiTranslateKeyboard.app"
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/GeminiTranslateKeyboard.app"
           EXT_PATH="$APP_PATH/PlugIns/GeminiKeyboardExtension.appex"
 
           if [ ! -d "$APP_PATH" ]; then
